@@ -74,6 +74,12 @@
     return '';
   }
 
+  function safeHttpsAny(url) {
+    var value = String(url || '').trim();
+    if (value.indexOf('https://') !== 0 || /\s/.test(value)) return '';
+    return value;
+  }
+
   function inferCategory(name, permalink) {
     if (permalink && ASSIGN[permalink]) return ASSIGN[permalink];
     var s = ((name || '') + ' ' + (permalink || '')).toLowerCase();
@@ -102,16 +108,26 @@
     var descriptionHtml = sanitizeDescription(product && product.description);
     var desc = descriptionHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     var image = safeHttps(product && product.thumbnail_url, 'public-files.gumroad.com');
+    var covers = [];
+    if (product && Array.isArray(product.covers)) {
+      product.covers.forEach(function (cover) {
+        var href = safeHttpsAny(typeof cover === 'string' ? cover : (cover && cover.url));
+        if (href && covers.indexOf(href) === -1) covers.push(href);
+      });
+    }
+    if (image && covers.indexOf(image) === -1) covers.unshift(image);
     return {
       id: permalink || 'item',
       name: String((product && product.name) || permalink || 'Product'),
       desc: desc.slice(0, 180),
       descriptionHtml: descriptionHtml,
+      summary: typeof (product && product.custom_summary) === 'string' ? String(product.custom_summary).trim() : '',
       price: Math.round(cents) / 100,
       currency: String((product && product.currency) || 'usd'),
       published: product ? product.published !== false : true,
       category: inferCategory(product && product.name, permalink),
       image: image,
+      covers: covers,
       gumroadUrl: url,
       detailPath: DETAIL[permalink] || ''
     };
