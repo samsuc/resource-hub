@@ -33,7 +33,7 @@
     var items = (result.products || []).filter(function (product) {
       return product.category === category;
     });
-    if (result.source === 'live' && !items.length) {
+    if ((result.source === 'live' || result.source === 'empty') && !items.length) {
       grid.hidden = true;
       if (empty) empty.hidden = false;
       return;

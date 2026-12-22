@@ -1,15 +1,15 @@
 /**
  * Shared catalog loader.
- * Live source: Cloudflare Worker, which currently returns Gumroad's public product JSON
- * (name, description HTML, price_cents, currency, permalink, url, published, thumbnail_url).
- * Authenticated Gumroad API v2 (custom_summary, covers[], webhooks) is NOT wired: the Worker
- * source is not in this repo and no GUMROAD_ACCESS_TOKEN is available. Do not treat FALLBACK
- * as fresh inventory.
+ * Primary catalogue: samsuc-products-next.
+ * If that Worker is unavailable, samsuc-products is a temporary fallback.
+ * A successful empty catalogue from the new Worker is kept. It is not replaced
+ * with the old Worker or the recovery list.
  */
 (function () {
   'use strict';
 
-  var API = 'https://samsuc-products.samsuc34.workers.dev/';
+  var API = 'https://samsuc-products-next.samsuc34.workers.dev/';
+  var API_FALLBACK = 'https://samsuc-products.samsuc34.workers.dev/';
   var TIMEOUT_MS = 8000;
 
   /** permalink -> site-relative detail path (no leading slash) */
@@ -170,30 +170,48 @@
     return (prefix || '') + product.detailPath;
   }
 
-  function load() {
+  function fetchCatalog(url) {
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = setTimeout(function () {
       if (controller) controller.abort();
     }, TIMEOUT_MS);
     var options = { credentials: 'omit', cache: 'no-store' };
     if (controller) options.signal = controller.signal;
-    return fetch(API, options).then(function (response) {
+    return fetch(url, options).then(function (response) {
+      clearTimeout(timer);
       if (!response.ok) throw new Error('http ' + response.status);
       return response.json();
-    }).then(function (data) {
+    }, function (error) {
       clearTimeout(timer);
-      if (!data || data.success !== true || !Array.isArray(data.products)) {
-        throw new Error('unexpected shape');
-      }
-      var products = data.products.filter(function (product) {
-        return product && product.published !== false && product.deleted !== true;
-      }).map(mapWorker).filter(function (item) { return item.gumroadUrl; });
+      throw error;
+    });
+  }
+
+  function productsFrom(data) {
+    if (!data || data.success !== true || !Array.isArray(data.products)) return null;
+    return data.products.filter(function (product) {
+      return product && product.published !== false && product.deleted !== true;
+    }).map(mapWorker).filter(function (item) { return item.gumroadUrl; });
+  }
+
+  function load() {
+    return fetchCatalog(API).then(function (data) {
+      var products = productsFrom(data);
+      if (!products) throw new Error('unexpected shape');
       if (!products.length) {
-        return { source: 'empty', products: [], note: 'No products are published in the store right now.' };
+        if (data.meta && data.meta.empty === true) {
+          return { source: 'empty', products: [], note: 'No products are published in the store right now.' };
+        }
+        throw new Error('empty response');
       }
       return { source: 'live', products: products, note: '' };
     }).catch(function () {
-      clearTimeout(timer);
+      return fetchCatalog(API_FALLBACK).then(function (data) {
+        var products = productsFrom(data);
+        if (!products || !products.length) throw new Error('fallback empty');
+        return { source: 'legacy', products: products, note: '' };
+      });
+    }).catch(function () {
       return {
         source: 'fallback',
         products: FALLBACK.map(function (item) { return Object.assign({}, item); }),
